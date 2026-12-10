@@ -15,9 +15,9 @@ InkBoy runs Game Boy games on a Waveshare ESP32-S3 e-paper board at about 30 fps
 | --- | --- |
 | [Waveshare ESP32-S3-ePaper-1.54 V2](https://www.waveshare.com/wiki/ESP32-S3-ePaper-1.54) | 200×200 e-paper screen, speaker and microSD slot |
 | microSD card | FAT32, for ROMs, saves and presets |
-| [InkBoy controller](https://github.com/kuslota/inkboy-controller) | Custom ESP32-C3 gamepad, connected over BLE or a USB-C data cable |
+| [InkBoy controller](https://github.com/kuslota/inkboy-controller) or an Xbox Wireless Controller | Custom ESP32-C3 gamepad over BLE or a USB-C data cable; or an Xbox controller model 1708, 1797 or 1914 on firmware 5.15+, over BLE |
 
-**Only the custom InkBoy controller is currently supported.** Generic Bluetooth and USB HID gamepads are not supported.
+**Supported controllers:** the custom InkBoy controller and Xbox Wireless Controllers with Bluetooth LE firmware. Other Bluetooth and USB HID gamepads are not supported.
 
 ## Experimental display drive
 
@@ -49,6 +49,7 @@ Format the SD card as FAT32 and copy your ROMs into `/roms`. Power the board off
 Choose **Settings → Controller → Connection**:
 
 - **Bluetooth:** turn on the custom controller. InkBoy finds it automatically as `ESP32 Gamepad`.
+- **Xbox controller (Bluetooth):** update the controller to firmware 5.15 or newer with the Xbox Accessories app or an Xbox. Turn it on, hold its pair button for 3 seconds until the Xbox logo flashes quickly, and InkBoy connects within a few seconds. After that, pressing the Xbox button reconnects it. The D-pad or left stick moves, A and B are A and B, View is Select and Menu is Start.
 - **USB:** connect the controller with a USB-C to USB-C **data** cable and select USB.
 
 If your button wiring differs, use **Settings → Controller → Map buttons**.

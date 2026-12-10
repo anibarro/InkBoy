@@ -222,8 +222,18 @@ static void add_bt_scan_result(esp_bd_addr_t bda, esp_bt_cod_t *cod, esp_bt_uuid
 #if CONFIG_BT_BLE_ENABLED
 static void add_ble_scan_result(esp_bd_addr_t bda, esp_ble_addr_type_t addr_type, uint16_t appearance, uint8_t *name, uint8_t name_len, int rssi)
 {
-    if (find_scan_result(bda, ble_scan_results)) {
-        ESP_LOGW(TAG, "Result already exists!");
+    esp_hid_scan_result_t *existing = find_scan_result(bda, ble_scan_results);
+    if (existing) {
+        /* InkBoy: Xbox controllers advertise the HID service first and send their
+         * name only in the scan response, so fill in a name that arrives later. */
+        if (!existing->name && name_len && name) {
+            char *name_s = (char *)malloc(name_len + 1);
+            if (name_s) {
+                memcpy(name_s, name, name_len);
+                name_s[name_len] = 0;
+                existing->name = (const char *)name_s;
+            }
+        }
         return;
     }
     esp_hid_scan_result_t *r = (esp_hid_scan_result_t *)malloc(sizeof(esp_hid_scan_result_t));
@@ -413,8 +423,17 @@ static void handle_ble_device_result(struct ble_scan_result_evt_param *scan_rst)
                                                scan_rst->adv_data_len + scan_rst->scan_rsp_len,
                                                ESP_BLE_AD_TYPE_16SRV_CMPL,
                                                &uuid_len);
-    if (uuid_d != NULL && uuid_len) {
-        uuid = uuid_d[0] + (uuid_d[1] << 8);
+    if (uuid_d == NULL || !uuid_len) {
+        /* InkBoy: also accept the HID service from an incomplete 16-bit UUID list. */
+        uuid_d = esp_ble_resolve_adv_data_by_type(scan_rst->ble_adv,
+                                                  scan_rst->adv_data_len + scan_rst->scan_rsp_len,
+                                                  ESP_BLE_AD_TYPE_16SRV_PART,
+                                                  &uuid_len);
+    }
+    /* InkBoy: look through the whole list, not only its first entry. */
+    for (uint8_t i = 0; uuid_d != NULL && i + 1 < uuid_len; i += 2) {
+        uuid = uuid_d[i] + (uuid_d[i + 1] << 8);
+        if (uuid == ESP_GATT_UUID_HID_SVC) break;
     }
 
     uint8_t appearance_len = 0;
@@ -673,7 +692,8 @@ static esp_ble_scan_params_t hid_scan_params = {
     .scan_filter_policy     = BLE_SCAN_FILTER_ALLOW_ALL,
     .scan_interval          = 0x50,
     .scan_window            = 0x30,
-    .scan_duplicate         = BLE_SCAN_DUPLICATE_ENABLE,
+    /* InkBoy: duplicate filtering can swallow the scan response that carries the name. */
+    .scan_duplicate         = BLE_SCAN_DUPLICATE_DISABLE,
 };
 
 static esp_err_t start_ble_scan(uint32_t seconds)
