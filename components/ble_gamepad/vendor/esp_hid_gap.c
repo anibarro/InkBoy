@@ -413,8 +413,17 @@ static void handle_ble_device_result(struct ble_scan_result_evt_param *scan_rst)
                                                scan_rst->adv_data_len + scan_rst->scan_rsp_len,
                                                ESP_BLE_AD_TYPE_16SRV_CMPL,
                                                &uuid_len);
-    if (uuid_d != NULL && uuid_len) {
-        uuid = uuid_d[0] + (uuid_d[1] << 8);
+    if (uuid_d == NULL || !uuid_len) {
+        /* InkBoy: also accept the HID service from an incomplete 16-bit UUID list. */
+        uuid_d = esp_ble_resolve_adv_data_by_type(scan_rst->ble_adv,
+                                                  scan_rst->adv_data_len + scan_rst->scan_rsp_len,
+                                                  ESP_BLE_AD_TYPE_16SRV_PART,
+                                                  &uuid_len);
+    }
+    /* InkBoy: look through the whole list, not only its first entry. */
+    for (uint8_t i = 0; uuid_d != NULL && i + 1 < uuid_len; i += 2) {
+        uuid = uuid_d[i] + (uuid_d[i + 1] << 8);
+        if (uuid == ESP_GATT_UUID_HID_SVC) break;
     }
 
     uint8_t appearance_len = 0;

@@ -1,4 +1,5 @@
 #include "ble_gamepad.h"
+#include "xbox_report.h"
 #include "esp_hidh.h"
 #include "esp_hid_gap.h"
 #include "esp_timer.h"
@@ -6,10 +7,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "gamepad";
-static _Atomic bool connected, stopping, task_running;
+static _Atomic bool connected, stopping, task_running, xbox;
 static _Atomic uint32_t raw_buttons, last_report_ms, reports;
 static _Atomic(esp_hidh_dev_t *) device;
 static bool stack_ready;
@@ -26,30 +28,60 @@ static void hid_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     case ESP_HIDH_OPEN_EVENT:
         atomic_store(&raw_buttons, 0);
         atomic_store(&last_report_ms, now_ms());
+        atomic_store(&xbox, event->open.status == ESP_OK &&
+                     xbox_report_is_xbox(esp_hidh_dev_name_get(event->open.dev), esp_hidh_dev_vendor_id_get(event->open.dev)));
         atomic_store(&connected, event->open.status == ESP_OK);
-        ESP_LOGI(TAG, "PAD_OPEN,status,%d,name,%s", event->open.status,
-                 event->open.status == ESP_OK ? esp_hidh_dev_name_get(event->open.dev) : "failed");
+        ESP_LOGI(TAG, "PAD_OPEN,status,%d,name,%s,xbox,%d", event->open.status,
+                 event->open.status == ESP_OK ? esp_hidh_dev_name_get(event->open.dev) : "failed", atomic_load(&xbox));
         if (event->open.status == ESP_OK) esp_hidh_dev_dump(event->open.dev, stdout);
         break;
-    case ESP_HIDH_INPUT_EVENT:
-        /* ESP32-BLE-Gamepad 0.7.4: report 3 begins with the little-endian
-         * button bitmap. esp_hidh reports ID separately, outside data[]. */
-        if (event->input.report_id == 3 && event->input.length >= 2) {
-            uint8_t buttons = event->input.data[0];
+    case ESP_HIDH_INPUT_EVENT: {
+        /* esp_hidh reports the ID separately, outside data[]. Xbox controllers
+         * send report 1 (see xbox_report.h); the InkBoy controller
+         * (ESP32-BLE-Gamepad 0.7.4) sends report 3, beginning with the
+         * little-endian button bitmap. */
+        bool from_xbox = atomic_load(&xbox);
+        if (from_xbox ? event->input.report_id == XBOX_REPORT_ID && event->input.length >= XBOX_REPORT_MIN_LENGTH
+                      : event->input.report_id == 3 && event->input.length >= 2) {
+            uint8_t buttons = from_xbox ? xbox_report_buttons(event->input.data, event->input.length)
+                                        : event->input.data[0];
             uint32_t previous = atomic_exchange(&raw_buttons, buttons);
             atomic_store(&last_report_ms, now_ms());
             atomic_fetch_add(&reports, 1);
             if (previous != buttons) ESP_LOGI(TAG, "PAD_BUTTONS,%02x", buttons);
         }
         break;
+    }
     case ESP_HIDH_CLOSE_EVENT:
         atomic_store(&raw_buttons, 0);
         atomic_store(&connected, false);
         atomic_store(&device, NULL);
+        atomic_store(&xbox, false);
         ESP_LOGI(TAG, "PAD_DISCONNECTED: released all buttons; rescanning");
         break;
     default: break;
     }
+}
+
+/* A bonded device reconnects even if its advertisement leaves out the name. */
+static bool bonded(const uint8_t *bda)
+{
+    int count = esp_ble_get_bond_device_num();
+    if (count <= 0) return false;
+    esp_ble_bond_dev_t *list = calloc((size_t)count, sizeof(*list));
+    if (!list) return false;
+    bool found = false;
+    if (esp_ble_get_bond_device_list(&count, list) == ESP_OK)
+        for (int i = 0; i < count && !found; ++i) found = memcmp(list[i].bd_addr, bda, ESP_BD_ADDR_LEN) == 0;
+    free(list);
+    return found;
+}
+
+static bool wanted(const esp_hid_scan_result_t *r)
+{
+    if (r->transport != ESP_HID_TRANSPORT_BLE) return false;
+    if (r->name && (strcmp(r->name, "ESP32 Gamepad") == 0 || xbox_report_is_xbox(r->name, 0))) return true;
+    return bonded(r->bda);
 }
 
 static void connect_task(void *unused)
@@ -59,13 +91,12 @@ static void connect_task(void *unused)
         if (!atomic_load(&connected)) {
             size_t count = 0;
             esp_hid_scan_result_t *results = NULL;
-            ESP_LOGI(TAG, "PAD_SCAN: looking for ESP32 Gamepad");
+            ESP_LOGI(TAG, "PAD_SCAN: looking for ESP32 Gamepad, Xbox Wireless Controller or a bonded pad");
             esp_err_t error = esp_hid_scan(3, &count, &results);
             if (error == ESP_OK) {
                 for (esp_hid_scan_result_t *r = results; r && !atomic_load(&stopping); r = r->next) {
-                    if (r->transport == ESP_HID_TRANSPORT_BLE && r->name &&
-                        strcmp(r->name, "ESP32 Gamepad") == 0) {
-                        ESP_LOGI(TAG, "PAD_CONNECT,rssi,%d", r->rssi);
+                    if (wanted(r)) {
+                        ESP_LOGI(TAG, "PAD_CONNECT,name,%s,rssi,%d", r->name ? r->name : "?", r->rssi);
                         /* esp_hidh's BLE open waits for discovery completion. */
                         esp_hidh_dev_t *opened = esp_hidh_dev_open(r->bda, r->transport, r->ble.addr_type);
                         if (opened) atomic_store(&device, opened);
@@ -89,7 +120,9 @@ static esp_err_t init_stack(void)
     if (error != ESP_OK) return error;
     error = esp_ble_gattc_register_callback(esp_hidh_gattc_event_handler);
     if (error != ESP_OK) return error;
-    esp_ble_auth_req_t auth = ESP_LE_AUTH_BOND;
+    /* Xbox controllers pair with Secure Connections; peers without it fall
+     * back to legacy Just Works pairing, as the InkBoy controller did before. */
+    esp_ble_auth_req_t auth = ESP_LE_AUTH_REQ_SC_BOND;
     esp_ble_io_cap_t io = ESP_IO_CAP_NONE;
     error = esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth, sizeof(auth));
     if (error != ESP_OK) return error;
@@ -142,10 +175,14 @@ esp_err_t ble_gamepad_stop(void)
     return ESP_OK;
 }
 
+/* The InkBoy controller reports continuously, so silence means it is gone.
+ * An Xbox controller reports only when its input changes; the link itself
+ * (ESP_HIDH_CLOSE_EVENT) says when it is gone, so held buttons stay held. */
 bool ble_gamepad_connected(void)
 {
-    return atomic_load(&connected) && atomic_load(&reports) > 0 &&
-           now_ms() - atomic_load(&last_report_ms) < 2000;
+    if (!atomic_load(&connected)) return false;
+    if (atomic_load(&xbox)) return true;
+    return atomic_load(&reports) > 0 && now_ms() - atomic_load(&last_report_ms) < 2000;
 }
 uint8_t ble_gamepad_raw(void) { return ble_gamepad_connected() ? atomic_load(&raw_buttons) : 0; }
 uint32_t ble_gamepad_reports(void) { return atomic_load(&reports); }
