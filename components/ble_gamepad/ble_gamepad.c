@@ -94,6 +94,8 @@ static void connect_task(void *unused)
             ESP_LOGI(TAG, "PAD_SCAN: looking for ESP32 Gamepad, Xbox Wireless Controller or a bonded pad");
             esp_err_t error = esp_hid_scan(3, &count, &results);
             if (error == ESP_OK) {
+                for (esp_hid_scan_result_t *r = results; r; r = r->next)
+                    ESP_LOGI(TAG, "PAD_SEEN,name,%s,appearance,%04x,rssi,%d", r->name ? r->name : "?", r->ble.appearance, r->rssi);
                 for (esp_hid_scan_result_t *r = results; r && !atomic_load(&stopping); r = r->next) {
                     if (wanted(r)) {
                         ESP_LOGI(TAG, "PAD_CONNECT,name,%s,rssi,%d", r->name ? r->name : "?", r->rssi);

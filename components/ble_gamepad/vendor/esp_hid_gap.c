@@ -222,8 +222,18 @@ static void add_bt_scan_result(esp_bd_addr_t bda, esp_bt_cod_t *cod, esp_bt_uuid
 #if CONFIG_BT_BLE_ENABLED
 static void add_ble_scan_result(esp_bd_addr_t bda, esp_ble_addr_type_t addr_type, uint16_t appearance, uint8_t *name, uint8_t name_len, int rssi)
 {
-    if (find_scan_result(bda, ble_scan_results)) {
-        ESP_LOGW(TAG, "Result already exists!");
+    esp_hid_scan_result_t *existing = find_scan_result(bda, ble_scan_results);
+    if (existing) {
+        /* InkBoy: Xbox controllers advertise the HID service first and send their
+         * name only in the scan response, so fill in a name that arrives later. */
+        if (!existing->name && name_len && name) {
+            char *name_s = (char *)malloc(name_len + 1);
+            if (name_s) {
+                memcpy(name_s, name, name_len);
+                name_s[name_len] = 0;
+                existing->name = (const char *)name_s;
+            }
+        }
         return;
     }
     esp_hid_scan_result_t *r = (esp_hid_scan_result_t *)malloc(sizeof(esp_hid_scan_result_t));
@@ -682,7 +692,8 @@ static esp_ble_scan_params_t hid_scan_params = {
     .scan_filter_policy     = BLE_SCAN_FILTER_ALLOW_ALL,
     .scan_interval          = 0x50,
     .scan_window            = 0x30,
-    .scan_duplicate         = BLE_SCAN_DUPLICATE_ENABLE,
+    /* InkBoy: duplicate filtering can swallow the scan response that carries the name. */
+    .scan_duplicate         = BLE_SCAN_DUPLICATE_DISABLE,
 };
 
 static esp_err_t start_ble_scan(uint32_t seconds)
