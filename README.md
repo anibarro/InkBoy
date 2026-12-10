@@ -1,6 +1,6 @@
 # InkBoy
 
-InkBoy runs Game Boy games on a Waveshare ESP32-S3 e-paper board at about 30 fps. Choose fast dithered black and white or four-shade grayscale. It includes an SD ROM browser, speaker audio, automatic resume, tunable display presets and an optional FPS counter.
+InkBoy runs Game Boy games on a Waveshare ESP32-S3 e-paper board at about 30 fps. Choose fast dithered black and white or four-shade grayscale. It includes an SD ROM browser, speaker audio, automatic resume, tunable display presets and an optional FPS counter. It also plays pre-converted videos from the SD card, with sound ([video playback](docs/video.md)).
 
 [![Watch the video](docs/thumbnail.png)](https://www.youtube.com/watch?v=XiZmM6hwwAU)
 
