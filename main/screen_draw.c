@@ -236,3 +236,12 @@ void screen_draw_controller_status(uint8_t *frame, controller_status_t status)
     }
     text_at(frame,left+23,13,labels[status],1);
 }
+
+bool screen_draw_video_status(uint8_t *frame, unsigned top, unsigned height, const char *text)
+{
+    /* Black text on a white strip inside the bar beside the picture; nothing fits in less than 9 rows. */
+    if (height < 9 || top + height > SSD1681_HEIGHT) return false;
+    memset(frame + top * 25, text ? 0xff : 0x00, height * 25);
+    if (text) player_text(frame, top + (height - 7) / 2, text, 32);
+    return true;
+}
